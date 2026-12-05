@@ -7,10 +7,22 @@ const EMAILJS_TEMPLATE_ID = 'template_HK';
 
 emailjs.init(EMAILJS_PUBLIC_KEY);
 
-let products = [];
+// Default products stored in browser so Netlify works without MySQL
+const defaultProducts = [
+    { id: 1, name: "Wireless Noise-Canceling Headphones", price: 89.99, stock: 15, category: "Electronics", image_url: "https://images.unsplash.com/photo-1505740420928-5e560c06d30e?w=400", description: "Over-ear Bluetooth headphones with 30-hour battery life." },
+    { id: 2, name: "Mechanical Gaming Keyboard", price: 119.50, stock: 8, category: "Accessories", image_url: "https://images.unsplash.com/photo-1511467687858-23d96c32e4ae?w=400", description: "RGB backlit mechanical keyboard with tactile switches." },
+    { id: 3, name: "Minimalist Smart Watch", price: 149.00, stock: 5, category: "Electronics", image_url: "https://images.unsplash.com/photo-1523275335684-37898b6baf30?w=400", description: "Fitness tracking, heart rate monitor, and notifications." },
+    { id: 4, name: "USB-C Multiport Hub", price: 34.99, stock: 0, category: "Accessories", image_url: "https://images.unsplash.com/photo-1625842268584-8f3296236761?w=400", description: "7-in-1 adapter with 4K HDMI, USB 3.0, and SD card reader." }
+];
+
+let products = JSON.parse(localStorage.getItem('hk_products')) || defaultProducts;
 let cart = [];
 let isAdminMode = false;
 const TAX_RATE = 0.08875;
+
+function saveProducts() {
+    localStorage.setItem('hk_products', JSON.stringify(products));
+}
 
 // ==========================================
 // 2. DOM ELEMENTS
@@ -23,18 +35,8 @@ const adminSection = document.getElementById('adminSection');
 const cartDrawer = document.getElementById('cartDrawer');
 
 // ==========================================
-// 3. FETCH & RENDER PRODUCTS
+// 3. RENDER PRODUCTS
 // ==========================================
-async function fetchProducts() {
-    try {
-        const res = await fetch('api.php?action=get_products');
-        products = await res.json();
-        renderProducts();
-    } catch (err) {
-        console.error('Error loading products:', err);
-    }
-}
-
 function renderProducts() {
     const query = searchInput.value.toLowerCase();
     const category = categoryFilter.value;
@@ -155,7 +157,7 @@ function updateCartUI() {
 }
 
 // ==========================================
-// 5. CHECKOUT & EMAILJS NOTIFICATION
+// 5. CHECKOUT & LIVE EMAILJS NOTIFICATION
 // ==========================================
 document.getElementById('checkoutForm').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -175,24 +177,7 @@ document.getElementById('checkoutForm').addEventListener('submit', async (e) => 
     checkoutBtn.textContent = 'Processing...';
 
     try {
-        const res = await fetch('api.php?action=checkout', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({
-                customer_name: customerName,
-                customer_email: customerEmail,
-                order_summary: orderSummary,
-                total: total,
-                cart: cart
-            })
-        });
-
-        const result = await res.json();
-        if (!result.success) {
-            throw new Error(result.error || 'Checkout failed.');
-        }
-
-        // Send EmailJS notification
+        // Send live EmailJS notification
         await emailjs.send(EMAILJS_SERVICE_ID, EMAILJS_TEMPLATE_ID, {
             customer_name: customerName,
             customer_email: customerEmail,
@@ -200,18 +185,25 @@ document.getElementById('checkoutForm').addEventListener('submit', async (e) => 
             total_amount: total
         });
 
+        // Deduct stock locally
+        cart.forEach(cartItem => {
+            const prod = products.find(p => p.id === cartItem.id);
+            if (prod) prod.stock = Math.max(0, prod.stock - cartItem.quantity);
+        });
+        saveProducts();
+
         cart = [];
         updateCartUI();
         cartDrawer.classList.add('hidden');
         document.getElementById('checkoutForm').reset();
-        await fetchProducts();
+        renderProducts();
 
         document.getElementById('confirmationMessage').textContent =
             `Thank you, ${customerName}! Your order of $${total} has been placed and the store owner has been notified via email.`;
         document.getElementById('confirmationModal').classList.remove('hidden');
 
     } catch (err) {
-        alert(err.message);
+        alert('Email notification failed: ' + (err.text || err.message));
     } finally {
         checkoutBtn.disabled = false;
         checkoutBtn.textContent = 'Complete Purchase';
@@ -227,35 +219,29 @@ document.getElementById('toggleAdminBtn').addEventListener('click', () => {
     renderProducts();
 });
 
-document.getElementById('addProductForm').addEventListener('submit', async (e) => {
+document.getElementById('addProductForm').addEventListener('submit', (e) => {
     e.preventDefault();
     const newProduct = {
+        id: Date.now(),
         name: document.getElementById('prodName').value.trim(),
         price: parseFloat(document.getElementById('prodPrice').value),
         stock: parseInt(document.getElementById('prodStock').value),
         category: document.getElementById('prodCategory').value,
-        image_url: document.getElementById('prodImage').value.trim(),
+        image_url: document.getElementById('prodImage').value.trim() || "https://via.placeholder.com/300x200",
         description: document.getElementById('prodDesc').value.trim()
     };
 
-    await fetch('api.php?action=add_product', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(newProduct)
-    });
-
+    products.push(newProduct);
+    saveProducts();
     e.target.reset();
-    await fetchProducts();
+    renderProducts();
 });
 
-async function deleteProduct(productId) {
+function deleteProduct(productId) {
     if (!confirm('Remove this product from inventory?')) return;
-    await fetch('api.php?action=delete_product', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id: productId })
-    });
-    await fetchProducts();
+    products = products.filter(p => p.id !== productId);
+    saveProducts();
+    renderProducts();
 }
 
 searchInput.addEventListener('input', renderProducts);
@@ -265,5 +251,5 @@ document.getElementById('openCartBtn').addEventListener('click', () => cartDrawe
 document.getElementById('closeCartBtn').addEventListener('click', () => cartDrawer.classList.add('hidden'));
 document.getElementById('closeModalBtn').addEventListener('click', () => document.getElementById('confirmationModal').classList.add('hidden'));
 
-fetchProducts();
+renderProducts();
 updateCartUI();
